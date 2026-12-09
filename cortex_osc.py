@@ -79,7 +79,8 @@ def _es_host_local(h, red=True):
         ip = ipaddress.ip_address(h)
     except ValueError:
         return False
-    return ip.is_loopback or (red and (ip.is_private or ip.is_link_local))
+    tailscale = ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")
+    return ip.is_loopback or (red and (ip.is_private or ip.is_link_local or tailscale))
 
 
 def origen_confiable(origen, red=True):
