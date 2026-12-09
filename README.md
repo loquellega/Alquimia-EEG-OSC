@@ -125,6 +125,7 @@ Todo se guarda en la configuración y se conserva al volver a abrir.
 | `--hz 30` · `--suavizado 0.3` | tasa de salida · suavizado (más bajo = más suave) |
 | `--debito 10` | sesiones que se piden a Cortex al autorizar (evita el error -32019) |
 | `--ws 9203` | relevo WebSocket para artefactos web (Endeles Escena); `0` lo apaga, `--ws-local` solo esta computadora |
+| `--ws-origen URL` | página de internet que también puede recibir el relevo (p. ej. `https://hectorcruz.com.mx`). Sin esto, solo páginas de esta computadora y de la red local; las demás se rechazan y se avisa en consola |
 | `--persona P-7F3A` · `--obra "…"` | código anónimo de quien lleva el casco y obra; van en la cabecera de la grabación |
 | `--usos en_vivo,grabacion,reuso_artefactos` · `--caduca 2027-11-19` · `--consentimiento c1` | qué permite la persona, hasta cuándo y con qué formato firmado |
 
