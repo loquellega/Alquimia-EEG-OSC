@@ -58,6 +58,55 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+# ---------------------------------------------------------------------------
+# Seguridad: quién puede conectarse a los sockets de este puente
+# El navegador deja que CUALQUIER página abierta (de cualquier sitio de internet) abra un
+# WebSocket a ws://localhost o a una IP de la red. El navegador sí dice de dónde viene la
+# página (cabecera Origin), así que aquí solo se aceptan páginas de esta computadora o de
+# la red local, más las que se agreguen con --ws-origen. Los datos del casco no salen a
+# páginas ajenas.
+ORIGENES_EXTRA = set()
+
+
+def _es_host_local(h, red=True):
+    import ipaddress
+    h = (h or "").strip("[]").lower()
+    if h in ("localhost",) or h.endswith(".localhost"):
+        return True
+    if red and h.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    tailscale = ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")
+    return ip.is_loopback or (red and (ip.is_private or ip.is_link_local or tailscale))
+
+
+def origen_confiable(origen, red=True):
+    """True si la página que se conecta es de esta computadora, de la red local o está en la lista."""
+    if not origen:
+        return True                       # programas (TouchDesigner, Python…), no un navegador
+    if "*" in ORIGENES_EXTRA or origen in ORIGENES_EXTRA:
+        return True
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(origen)
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and _es_host_local(u.hostname, red)
+
+
+def origen_de(ws):
+    """Cabecera Origin de una conexión, en websockets nuevo y antiguo."""
+    req = getattr(ws, "request", None)
+    h = getattr(req, "headers", None) or getattr(ws, "request_headers", None) or {}
+    try:
+        return h.get("Origin")
+    except Exception:
+        return None
+
+
 CONGELADO = getattr(sys, "frozen", False)  # True dentro del .exe (PyInstaller)
 
 
@@ -461,6 +510,11 @@ class Relevo:
             log(f"No pude abrir el relevo WebSocket en el puerto {self.puerto}: {e}")
 
     async def _cliente(self, ws):
+        origen = origen_de(ws)
+        if not origen_confiable(origen, red=self.host != "127.0.0.1"):
+            log(f"Relevo: rechazada una página de {origen} (agrega --ws-origen {origen} si es tuya)")
+            await ws.close(1008, "origen no permitido")
+            return
         self.clientes.add(ws)
         try:
             if self.cabecera:
@@ -877,7 +931,19 @@ class Monitor:
                 self_.end_headers()
                 self_.wfile.write(cuerpo)
 
+            def _host_propio(self_):
+                # contra "DNS rebinding": una página ajena que se hace pasar por localhost
+                # llega con su propio nombre en Host; solo se atiende a localhost / 127.0.0.1
+                from urllib.parse import urlparse as _up
+                h = _up("//" + (self_.headers.get("Host") or "")).hostname
+                if _es_host_local(h, red=False):
+                    return True
+                self_.send_error(403)
+                return False
+
             def do_GET(self_):
+                if not self_._host_propio():
+                    return
                 from urllib.parse import urlparse, parse_qs
                 u = urlparse(self_.path)
                 q = parse_qs(u.query)
@@ -930,6 +996,8 @@ class Monitor:
                 self_.wfile.write(cuerpo)
 
             def do_POST(self_):
+                if not self_._host_propio():
+                    return
                 # El encabezado propio obliga al navegador a pedir permiso (CORS) a otras páginas,
                 # así que solo el monitor puede escribir aquí.
                 if self_.path not in ("/credenciales", "/osc", "/sesion", "/ajustes") or self_.headers.get("X-Alquimia") != "1":
@@ -1003,6 +1071,9 @@ class Monitor:
             webbrowser.open(url)
 
     async def _cliente(self, ws):
+        if not origen_confiable(origen_de(ws), red=False):   # el monitor es solo de esta computadora
+            await ws.close(1008, "origen no permitido")
+            return
         self.clientes.add(ws)
         try:
             await ws.wait_closed()
@@ -1299,6 +1370,9 @@ def main():
     ap.add_argument("--osc-entrada", type=int, default=9210, help="puerto para recibir marcas de escena (9210; 0 = no)")
     ap.add_argument("--ws", type=int, default=9203,
                     help="puerto del relevo WebSocket para artefactos web como Endeles Escena (9203; 0 = no)")
+    ap.add_argument("--ws-origen", action="append", default=[], metavar="ORIGEN",
+                    help="página de internet que también puede recibir el relevo (p. ej. https://hectorcruz.com.mx); "
+                         "por defecto solo esta computadora y la red local; '*' acepta cualquiera")
     ap.add_argument("--ws-local", action="store_true",
                     help="el relevo solo acepta páginas de esta computadora (por defecto, toda la red local)")
     ap.add_argument("--persona", help="código anónimo de quien lleva el casco (va en la cabecera de la grabación)")
@@ -1311,6 +1385,7 @@ def main():
                     help="sesiones que se piden a Cortex al autorizar (debit). 10 por defecto")
     ap.add_argument("--url", default=CORTEX_URL, help=argparse.SUPPRESS)
     args = ap.parse_args()
+    ORIGENES_EXTRA.update(o.rstrip("/") for o in args.ws_origen)
     args.destino_cli = bool(args.destino)
     args.destino = args.destino or ["127.0.0.1:9200"]
     args.hz_cli = args.hz is not None
