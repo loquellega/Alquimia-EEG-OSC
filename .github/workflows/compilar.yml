@@ -46,7 +46,7 @@ jobs:
             if curl -sf http://127.0.0.1:9201 | grep -q "Alquimia EEG OSC"; then echo "arrancó en ${i}x2 s"; cat prueba.log; exit 0; fi
             sleep 2
           done
-          cat prueba.log; exit 1
+          cat prueba.log; curl -v --max-time 5 http://127.0.0.1:9201 2>&1 | head -20; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | head; exit 1
 
       - name: Empaquetar
         shell: bash
